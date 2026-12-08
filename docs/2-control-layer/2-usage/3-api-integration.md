@@ -1,165 +1,153 @@
 # Interacting via the API
 
-The Control Layer provides an OpenAI-compatible API for programmatic access to AI
-models. This allows you to integrate AI capabilities into your applications
-using familiar tools and libraries.
+The Control Layer exposes an OpenAI-compatible API (plus Anthropic `/v1/messages` compatibility) for programmatic access to AI models, allowing you to integrate inference and batch workloads using standard SDKs and developer tools.
 
-Clicking on the API button for any model in the 'models' view will open a menu in which you can view interactive snippets for various programming languages, including Python and Node.js.
+Clicking the **API** button on any model card in the **Models** view opens interactive snippets for Python, TypeScript/Node.js, and cURL.
 
 ![OpenAI-compatible API example](/img/control-layer-api-example.png)
-*Using the Control Layer with the OpenAI Python SDK - simply change the base_url and api_key*
+*Using the Control Layer with the OpenAI Python SDK — configure `base_url` and pass a short-lived token or API key*
 
-## API Keys
+## Authentication
 
-Generate API keys through the API Keys page to authenticate your applications.
-Each key is tied to your user account and inherits your group permissions –
-your applications can only access models available to you.
+All programmatic credentials are managed from the **Auth** page (`/auth`; navigating to `/api-keys` redirects automatically to `/auth`). Doubleword supports three authentication methods, all accepted identically as `Authorization: Bearer <token>` on OpenAI-compatible endpoints (and `x-api-key` or `Authorization: Bearer` on Anthropic `/v1/messages`):
 
-Create separate keys for different applications or environments. This practice
-improves security and makes it easier to track usage or revoke access if
-needed. You can maintain multiple active keys, allowing smooth key rotation
-without downtime.
+| Use Case | Recommended Method | Credential Lifetime | Where to Manage |
+| --- | --- | --- | --- |
+| Local development, `dw` CLI, coding agents, MCP clients | **[OAuth 2.0 & CLI Login](/control-layer/usage/oauth-and-connected-apps)** | 15-minute `ML-DSA-87` JWT + rotating 60-day refresh grant | **Auth → Connected Apps** (`/auth?tab=apps`) |
+| GitHub Actions, Kubernetes, AWS, GCP, Vercel, CI/CD | **[OIDC Workload Identity Federation](/control-layer/usage/workload-identity-federation)** | 15-minute `ML-DSA-87` JWT (minted per run via RFC 8693) | **Auth → Workload Identity** (`/auth?tab=oidc`) |
+| Third-party SaaS platforms or legacy tools requiring a static secret | **Static API Keys** (`sk-...`) | Until revoked (optional spending caps) | **Auth → API Keys** (`/auth`) |
 
-Store API keys securely. Never commit them to version control or expose them in
-client-side code. Treat them like passwords. If a key is compromised, revoke it
-immediately and generate a new one.
+### 1. Short-Lived OAuth 2.0 Tokens (Recommended for Developers & Agents)
+
+Instead of storing long-lived `sk-...` keys in shell profiles or `.env` files, authenticate once with the Doubleword CLI using OAuth 2.0 (Authorization Code + S256 PKCE, or `--device` for SSH and container sessions) and mint short-lived 15-minute bearer tokens on demand:
+
+```bash
+dw login
+export OPENAI_API_KEY="$(dw auth token)"
+```
+
+Coding agents and MCP clients can also authenticate directly against Doubleword's OAuth 2.0 server via built-in client IDs or Dynamic Client Registration (`POST /oauth/register`). Active grants can be inspected and revoked with one click under **Auth → Connected Apps** (`/auth?tab=apps`).
+
+**[Read the OAuth 2.0, CLI & Coding Agents guide →](/control-layer/usage/oauth-and-connected-apps)**
+
+### 2. OIDC Workload Identity Federation (Recommended for CI/CD & Cloud)
+
+Automated pipelines and cloud services can exchange their platform-issued OIDC ID token (from GitHub Actions, Kubernetes ServiceAccounts, AWS EKS, Google Cloud, Vercel, or any HTTPS OIDC issuer) directly at `POST /oauth/token` using RFC 8693 Token Exchange. Doubleword verifies the token against your trust policy and returns a scoped, short-lived access JWT — eliminating static API keys in CI secrets or cluster secret stores.
+
+**[Read the OIDC Workload Identity Federation guide →](/control-layer/usage/workload-identity-federation)**
+
+### 3. Static API Keys
+
+For legacy integrations or third-party platforms that only accept a static key, generate an `sk-...` key under **Auth → API Keys** (`/auth`).
+
+- Each key is scoped to your personal account or organization workspace and inherits your model permissions, with optional spending caps.
+- Create separate keys per application or environment so you can attribute usage and rotate or revoke individual credentials without downtime.
+- Treat static keys like passwords: never commit them to version control or bundle them in client-side code. If a key is exposed, revoke it immediately on the **Auth** page (`/auth`) and replace it.
 
 ## OpenAI Compatibility
 
-The Control Layer API implements the OpenAI API specification. This means you
-can use existing OpenAI client libraries and tools by simply changing the
-endpoint URL and API key. No code changes are required beyond configuration.
+The Control Layer implements the OpenAI API specification, so existing OpenAI SDKs and tools work by updating only the base URL and credential:
 
-This compatibility extends to:
+- **Official SDKs**: OpenAI's Python, TypeScript/Node.js, Go, and Java SDKs work out of the box (as do Anthropic SDKs targeting `/v1/messages`).
+- **Developer harnesses & tools**: Coding agents (Claude Code, Codex, OpenCode, Pi) and orchestration frameworks connect directly via base URL configuration.
+- **Existing applications**: Migrate from direct provider calls by updating only the endpoint URL, credential, and model name.
 
-**Official SDKs**: Use OpenAI's Python, Node.js, and other official libraries
-by configuring the base URL.
+## Endpoint Base URLs
 
-**Third-party tools**: Any tool that supports OpenAI's API can work with
-the Control Layer through configuration.
+Use the base URL matching your deployment:
 
-**Existing applications**: Migrate OpenAI-based applications by updating just
-the endpoint and authentication details.
+- **Doubleword Cloud**: `https://api.doubleword.ai/v1`
+- **Self-Hosted Control Layer**: `https://your-control-layer-instance/ai/v1`
 
-## Configuration
+### Python (`openai`)
 
-Point your OpenAI client to the Control Layer endpoint instead of OpenAI's
-servers. The base URL follows this pattern:
+Using a short-lived token minted by `dw auth token` (recommended for local development):
 
-``` https://your-control-layer-instance/ai/v1 ```
-
-For example, in Python:
+```bash
+dw login
+export OPENAI_API_KEY="$(dw auth token)"
+```
 
 ```python
+import os
 from openai import OpenAI
 
-client = OpenAI( 
-    base_url="https://your-control-layer-instance/ai/v1",
-    api_key="your-control-layer-api-key"
-) 
-```
-
-In Node.js:
-
-```javascript
-import OpenAI from 'openai';
-
-const openai = new OpenAI({ 
-      baseURL: 'https://your-control-layer-instance/ai/v1', 
-      apiKey: 'your-control-layer-api-key', 
-}); 
-```
-
-These snippets are available on the [models
-page](https://your-control-layer-instance/models) for each model, making it
-easy to copy and paste the correct configuration.
-
-## Making Requests
-
-Use model identifiers exactly as they appear in your available models list.
-Control Layer automatically routes your request to the appropriate provider.
-
-```python
-response = client.chat.completions.create( 
-  model="gpt-4",  # Or any model you have access to 
-  messages=[{"role": "user", "content": "Hello!"}]
+client = OpenAI(
+    base_url="https://api.doubleword.ai/v1",  # Or https://your-control-layer-instance/ai/v1
+    api_key=os.environ["OPENAI_API_KEY"],
 )
 ```
 
-The API handles authentication with underlying providers transparently. You
-only need your Control Layer API key, regardless of whether the model comes
-from OpenAI, Anthropic, or another provider.
+### Node.js / TypeScript (`openai`)
+
+```typescript
+import OpenAI from "openai";
+
+const openai = new OpenAI({
+  baseURL: "https://api.doubleword.ai/v1", // Or https://your-control-layer-instance/ai/v1
+  apiKey: process.env.OPENAI_API_KEY,
+});
+```
+
+Ready-to-copy snippets pre-filled with each model's identifier are also available on the **Models** page (`/models`).
+
+## Making Requests
+
+Pass model identifiers (aliases) exactly as they appear in your **Models** list. The Control Layer routes each request to the configured upstream deployment transparently:
+
+```python
+response = client.chat.completions.create(
+    model="Qwen/Qwen3-VL-235B-A22B-Instruct-FP8",  # Or any model available in your workspace
+    messages=[{"role": "user", "content": "Hello!"}],
+)
+```
+
+You only authenticate with Doubleword — upstream provider credentials are managed centrally by the Control Layer.
 
 ## Request Routing
 
-Control Layer intelligently routes each request based on the model identifier.
-You don't need to know which provider hosts a model or manage multiple
-endpoints and API keys.
+The Control Layer routes requests based on the requested model identifier, removing the need to hardcode per-provider endpoints or distribute upstream provider keys to application teams.
 
-If a model becomes unavailable, the API returns an appropriate error. Your
-application should handle these errors gracefully, potentially retrying with a
-different model or alerting users to the issue.
+If an upstream deployment is unavailable, the gateway returns a structured OpenAI-compatible JSON error response so your application can retry with backoff or fall back to an alternate model.
 
 ## Streaming Responses
 
-The API supports streaming responses for compatible models, allowing you to
-receive partial results as they're generated:
+Streaming responses are supported via Server-Sent Events (`stream=True`), delivering tokens incrementally as they are generated:
 
 ```python
-stream = client.chat.completions.create( model="gpt-4",
-messages=[{"role": "user", "content": "Tell me a story"}], stream=True)
+stream = client.chat.completions.create(
+    model="Qwen/Qwen3-VL-235B-A22B-Instruct-FP8",
+    messages=[{"role": "user", "content": "Tell me a short story."}],
+    stream=True,
+)
 
-for chunk in stream: if chunk.choices[0].delta.content:
-  print(chunk.choices[0].delta.content, end="") 
+for chunk in stream:
+    if chunk.choices and chunk.choices[0].delta.content:
+        print(chunk.choices[0].delta.content, end="")
 ```
-
-Streaming reduces perceived latency in interactive applications by showing
-partial results immediately.
 
 ## Error Handling
 
-Implement robust error handling to manage various failure scenarios:
+Handle common API error conditions explicitly in production clients:
 
-**Authentication errors**: Verify your API key is valid and not revoked.
-
-**Model unavailable**: The requested model might be temporarily offline.
-Consider implementing fallback models.
-
-**Rate limits**: Respect rate limits and implement exponential backoff for
-retries.
-
-**Token limits**: Handle cases where requests exceed the model's context window
-by truncating or splitting content.
-
-**Network issues**: Implement timeouts and retries for transient network
-failures.
+- **Authentication errors (`401 Unauthorized`)**: The access token has expired, the grant or trust policy was revoked, or the API key is invalid. For OAuth clients, refresh via `POST /oauth/token` (or re-invoke `dw auth token`); for OIDC workloads, exchange a fresh platform OIDC token.
+- **Insufficient scope (`403 Forbidden`)**: OAuth and OIDC tokens enforce granular scopes (`inference`, `models:read`, `batches`, `files`). Request or allow the scope required by the target endpoint.
+- **Model unavailable (`404` / `503`)**: Verify your workspace has access to the model alias and implement fallback or retry logic for transient upstream outages.
+- **Rate limits (`429 Too Many Requests`)**: Honor `Retry-After` headers and retry with exponential backoff and jitter.
+- **Context length exceeded (`400 Bad Request`)**: Truncate or chunk inputs that exceed the target model's context window.
 
 ## Best Practices
 
-**Use appropriate models**: Match model capabilities to your task. Don't use
-expensive, powerful models for simple tasks.
-
-**Implement caching**: Cache responses for identical requests to reduce costs
-and latency.
-
-**Monitor usage**: Track API calls to understand consumption patterns and
-detect anomalies.
-
-**Handle failures gracefully**: Always have a plan for when models are
-unavailable or requests fail.
-
-**Secure your keys**: Rotate keys periodically and never expose them in
-client-side code or logs.
+- **Prefer short-lived tokens over static secrets**: Use [OAuth 2.0 (`dw login`)](/control-layer/usage/oauth-and-connected-apps) on developer machines and [OIDC Workload Identity Federation](/control-layer/usage/workload-identity-federation) in CI/CD and cloud workloads so credentials expire automatically within minutes.
+- **Apply least-privilege scopes**: Grant OAuth apps and OIDC trust policies only the scopes they need (for example, `inference` without `batches` or `files`).
+- **Match models to the task**: Route latency-sensitive or high-volume tasks to appropriately sized models, and use `/v1/batches` for asynchronous bulk workloads.
+- **Monitor usage**: Review traffic, latency, and token consumption in the Control Layer analytics views to catch anomalies early.
 
 ## Migrating from Direct Provider Access
 
-If you're migrating from direct OpenAI or Anthropic API access, the transition
-is straightforward:
+Migrating an existing OpenAI or Anthropic integration takes four steps:
 
-1. Generate a Control Layer API key
-2. Update your base URL to point to Control Layer
-3. Replace your provider API key with your Control Layer key
-4. Ensure model names match those available in Control Layer
-
-Your application code remains unchanged. The Control Layer handles
-provider-specific details transparently.
+1. Authenticate via `dw login` (local), configure an [OIDC trust policy](/control-layer/usage/workload-identity-federation) (CI/cloud), or create an API key on the **Auth** page (`/auth`).
+2. Point your SDK `base_url` / `baseURL` to `https://api.doubleword.ai/v1` (Doubleword Cloud) or `https://your-control-layer-instance/ai/v1` (self-hosted Control Layer).
+3. Supply your Doubleword bearer token or API key in place of the upstream provider key.
+4. Update model names to match the model aliases available in your workspace.

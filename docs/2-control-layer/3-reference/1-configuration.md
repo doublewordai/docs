@@ -179,6 +179,70 @@ auth:
 In production, make sure your frontend URL is listed in `allowed_origins`.
 :::
 
+### OAuth 2.0 Server and Inference Access JWTs {#oauth-20-server-and-inference-access-jwts}
+
+Controls stateless post-quantum Inference Access JWTs (`auth.jwt`), the public-client OAuth 2.0 authorization server (`auth.oauth`), and RFC 8693 OIDC Workload Identity Federation (`auth.oauth.workload_federation_enabled`). Both subsystems default to `false` so self-hosted deployments only expose `/oauth/*` and JWKS signing keys when explicitly enabled.
+
+For client integration details, see **[OAuth 2.0, CLI & Coding Agents](/control-layer/usage/oauth-and-connected-apps)** and **[OIDC Workload Identity Federation](/control-layer/usage/workload-identity-federation)**.
+
+```yaml
+auth:
+  jwt:
+    enabled: false  # DWCTL_AUTH__JWT__ENABLED
+    # issuer: "https://control-layer.example.com"  # Defaults to dashboard_url without trailing slash
+    audience: "doubleword-inference"
+    default_ttl_seconds: 900  # Access token TTL in seconds (clamped to 60..=3600)
+    default_algorithm: "ML-DSA-87"  # "ML-DSA-87" (default), "ML-DSA-65", or "ES384"
+    # Dedicated >= 32-byte root secret for HKDF-SHA384 key derivation (48+ random bytes recommended).
+    # Supply via DWCTL_AUTH__JWT__SIGNING_SECRET or secrets_file; never falls back to secret_key.
+    # signing_secret: "..."
+    signing_keys: []  # Optional explicit asymmetric keys; first entry signs, all published in JWKS
+
+  oauth:
+    enabled: false  # DWCTL_AUTH__OAUTH__ENABLED (requires auth.jwt.enabled: true)
+    workload_federation_enabled: false  # DWCTL_AUTH__OAUTH__WORKLOAD_FEDERATION_ENABLED
+    allowed_external_oidc_algorithms:
+      - "RS256"
+      - "RS384"
+      - "RS512"
+      - "PS256"
+      - "PS384"
+      - "PS512"
+      - "ES384"
+    auth_code_ttl_seconds: 300      # PKCE authorization code lifetime (5 minutes)
+    device_code_ttl_seconds: 600    # RFC 8628 device code lifetime (10 minutes)
+    refresh_token_ttl_days: 60      # Rotating refresh grant lifetime (60 days)
+    trusted_proxy_hops: 0           # Trusted X-Forwarded-For hops skipped for per-IP rate limiting
+    register_rate_limit_per_minute: 20
+    register_rate_limit_burst: 10
+    token_rate_limit_per_minute: 120
+    token_rate_limit_burst: 30
+```
+
+#### `auth.jwt` Settings
+
+- **`enabled`** (`DWCTL_AUTH__JWT__ENABLED`, default `false`): Enables `at+jwt` bearer token verification on `/ai/v1/*` and publishes public verification keys at `GET /.well-known/jwks.json`.
+- **`signing_secret`** (`DWCTL_AUTH__JWT__SIGNING_SECRET`): Dedicated high-entropy root secret (minimum 32 bytes; 48+ random bytes recommended) used to derive deterministic asymmetric signing keys via HKDF-SHA384 when `signing_keys` is empty. Must be distinct from `secret_key` — the server never falls back to `secret_key`. Generate a suitable value with:
+
+  ```bash
+  openssl rand -base64 48
+  ```
+
+- **`default_algorithm`** (`DWCTL_AUTH__JWT__DEFAULT_ALGORITHM`, default `"ML-DSA-87"`): Asymmetric JOSE algorithm used for derived keys — post-quantum NIST FIPS 204 `"ML-DSA-87"` (default), `"ML-DSA-65"`, or `"ES384"`.
+- **`issuer`** (optional): Expected `iss` claim on minted and verified JWTs. Defaults to `dashboard_url` normalized without a trailing slash.
+- **`audience`** (default `"doubleword-inference"`): Expected `aud` claim on Doubleword Inference Access JWTs.
+- **`default_ttl_seconds`** (default `900`): Default access token lifetime in seconds (clamped to `60`–`3600`).
+- **`signing_keys`** (default `[]`): Optional explicit list of asymmetric signing keys for manual key rotation. The first entry signs new tokens while all entries remain published in `/.well-known/jwks.json` and accepted for verification.
+
+#### `auth.oauth` Settings
+
+- **`enabled`** (`DWCTL_AUTH__OAUTH__ENABLED`, default `false`): Enables `/oauth/*` (`authorize`, `device/code`, `register`, `token`, `revoke`), `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration`, `/.well-known/oauth-protected-resource`, and Connected Apps grant management. Requires `auth.jwt.enabled: true`.
+- **`workload_federation_enabled`** (`DWCTL_AUTH__OAUTH__WORKLOAD_FEDERATION_ENABLED`, default `false`): Independent opt-in and kill-switch for OIDC Workload Identity Federation (`/admin/api/v1/*/oidc-policies` and RFC 8693 `token-exchange`). Setting this back to `false` immediately disables token exchange and rejects any in-flight workload JWTs.
+- **`allowed_external_oidc_algorithms`**: Asymmetric algorithms accepted on external OIDC `subject_token` JWTs (`RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES384` by default). Add `"ES256"` or `"EdDSA"` explicitly if required by a custom OIDC issuer; `"none"` and symmetric `"HS*"` algorithms are always rejected.
+- **`auth_code_ttl_seconds`** (default `300`), **`device_code_ttl_seconds`** (default `600`), and **`refresh_token_ttl_days`** (default `60`): Lifetimes for PKCE authorization codes, RFC 8628 device codes, and rotating `offline_access` refresh grants.
+- **`trusted_proxy_hops`** (default `0`): Number of trusted reverse-proxy hops from the right of `X-Forwarded-For` to skip when extracting the client IP for `/oauth/*` rate limiting. Keep at `0` unless every incoming request traverses a known, fixed number of trusted proxies.
+- **`register_rate_limit_per_minute`** / **`register_rate_limit_burst`** (defaults `20` / `10`) and **`token_rate_limit_per_minute`** / **`token_rate_limit_burst`** (defaults `120` / `30`): Per-client-IP rate limits protecting public OAuth endpoints.
+
 ## Model Sources
 
 Model sources define the AI inference endpoints that the Control Layer can
@@ -302,6 +366,34 @@ auth:
       allow_credentials: true
       max_age: 3600
 
+  jwt:
+    enabled: false
+    audience: "doubleword-inference"
+    default_ttl_seconds: 900
+    default_algorithm: "ML-DSA-87"
+    # signing_secret: null  # Dedicated >= 32-byte secret required when jwt.enabled is true
+    signing_keys: []
+
+  oauth:
+    enabled: false
+    workload_federation_enabled: false
+    allowed_external_oidc_algorithms:
+      - "RS256"
+      - "RS384"
+      - "RS512"
+      - "PS256"
+      - "PS384"
+      - "PS512"
+      - "ES384"
+    auth_code_ttl_seconds: 300
+    device_code_ttl_seconds: 600
+    refresh_token_ttl_days: 60
+    trusted_proxy_hops: 0
+    register_rate_limit_per_minute: 20
+    register_rate_limit_burst: 10
+    token_rate_limit_per_minute: 120
+    token_rate_limit_burst: 30
+
 # Model sources seeded on first boot
 model_sources: []
 # Example:
@@ -336,6 +428,8 @@ required settings are missing or invalid. Required settings include:
 - A valid database URL that can be connected to
 - An admin email address in valid email format
 - A host and port that can be bound to
+- When `auth.jwt.enabled` is `true`, a dedicated `auth.jwt.signing_secret` of at least 32 bytes (or non-empty `auth.jwt.signing_keys`)
+- When `auth.oauth.enabled` is `true`, `auth.jwt.enabled` must also be `true`
 
 Model sources are validated when they're used, not at startup. Invalid model
 sources will log errors but won't prevent the system from starting.

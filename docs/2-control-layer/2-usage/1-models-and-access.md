@@ -53,5 +53,5 @@ experiencing issues with model availability.
 Once you've identified the models available to you:
 
 - Use the [Playground](playground) to test models interactively
-- Generate [API keys](api-integration) for programmatic access
+- Authenticate with [OAuth 2.0, OIDC workload identity, or API keys](api-integration) for programmatic access
 - Review model-specific documentation from providers for advanced features
